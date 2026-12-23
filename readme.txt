@@ -2,7 +2,7 @@
 Contributors: carmynwilson
 Requires at least: 6.0
 Tested up to: 6.5
-Stable tag: 1.1.3
+Stable tag: 1.1.4
 Requires PHP: 8.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -54,6 +54,10 @@ The default fallback flag is filterable too via `pride_flags_default_slug`.
 Flag artwork is bundled with the plugin (ported from the Violet Index identity-flag library).
 
 == Changelog ==
+
+= 1.1.4 - 2026-12-23 =
+* A newly installed or updated copy is checked right away, so its seal shows within a minute instead of after about ten.
+* The seal for a copy that hasn't been checked yet now reads "Certificate not verified yet".
 
 = 1.1.3 - 2026-12-22 =
 * Checks each update's release signature before it installs (report only for now: the update still installs, and the result goes with the site's next update check).
