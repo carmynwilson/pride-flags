@@ -2,7 +2,7 @@
 Contributors: carmynwilson
 Requires at least: 6.0
 Tested up to: 6.5
-Stable tag: 1.1.5
+Stable tag: 1.1.6
 Requires PHP: 8.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -56,6 +56,10 @@ Flag artwork is bundled with the plugin (ported from the Violet Index identity-f
 Releases are biometrically signed by Carmyn Wilson. To verify this release's certificate, open https://certificate.wizardofads.tech and drop this release's folder on the page.
 
 == Changelog ==
+
+= 1.1.6 - 2026-12-23 =
+* Until this release's seal is confirmed, the Plugins screen checks it again each time it loads (at most once a minute), so the seal shows up sooner.
+* The readme says how to verify a release's certificate at certificate.wizardofads.tech.
 
 = 1.1.5 - 2026-12-23 =
 * The plugin's View details window has a Verify tab, with the steps to check this release against its certificate by hand, including that the certificate's fingerprint matches.
