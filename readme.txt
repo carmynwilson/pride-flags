@@ -2,7 +2,7 @@
 Contributors: carmynwilson
 Requires at least: 6.0
 Tested up to: 6.5
-Stable tag: 1.1.2
+Stable tag: 1.1.3
 Requires PHP: 8.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -54,6 +54,11 @@ The default fallback flag is filterable too via `pride_flags_default_slug`.
 Flag artwork is bundled with the plugin (ported from the Violet Index identity-flag library).
 
 == Changelog ==
+
+= 1.1.3 - 2026-12-22 =
+* Checks each update's release signature before it installs (report only for now: the update still installs, and the result goes with the site's next update check).
+* Shows a seal beside the plugin's version on the Plugins screen: a certified release links to its public certificate, and a file that differs from it is named in a notice under the row.
+* Plugin update handling updated.
 
 = 1.1.2 - 2026-10-25 =
 * Plugin update handling updated.
