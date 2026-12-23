@@ -274,14 +274,63 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 
 	/* ------------------------------------------------------------ the installed copy, and its seal */
 
-	/** Once a day for every package that loaded this check; scheduled on the first page load after it ships. */
+	/**
+	 * Once a day for every package that loaded this check, and right away for one with no result yet: on a wp-admin
+	 * page or in WordPress's cron request (a front-end page never reads the files for it). The checks run in the cron
+	 * request, never on the page.
+	 */
 	function woa_release_check_schedule() {
 		try {
-			if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( 'woa_release_check_seal_daily' ) ) {
-				wp_schedule_event( time() + 600, 'daily', 'woa_release_check_seal_daily' );
+			if ( ! function_exists( 'wp_next_scheduled' ) ) {
+				return;
+			}
+			if ( ! wp_next_scheduled( 'woa_release_check_seal_daily' ) ) {
+				wp_schedule_event( time() + 86400, 'daily', 'woa_release_check_seal_daily' );
+			}
+			$cron = function_exists( 'wp_doing_cron' ) && wp_doing_cron();
+			$page = function_exists( 'is_admin' ) && is_admin() && ! ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() );
+			if ( $cron || $page ) {
+				woa_release_check_seal_soon();
 			}
 		} catch ( Throwable $e ) {
 			return;
+		}
+	}
+
+	/**
+	 * Queues a check for now of each registered package whose installed version has no stored result yet: first install,
+	 * an update from a copy without this check, an update done outside WordPress. A stored result for that version
+	 * counts, whatever it says (the daily check retries one that didn't finish), and each version is queued once at most
+	 * (woa_release_seal_seen, small and autoloaded), so a check that keeps failing never queues itself again.
+	 */
+	function woa_release_check_seal_soon() {
+		$keys = isset( $GLOBALS['woa_release_check_pins'] ) && is_array( $GLOBALS['woa_release_check_pins'] ) ? array_keys( $GLOBALS['woa_release_check_pins'] ) : array();
+		$seen = get_option( 'woa_release_seal_seen', array() );
+		$seen = is_array( $seen ) ? $seen : array();
+		$was  = $seen;
+		$all  = null;
+		foreach ( $keys as $key ) {
+			if ( ! is_string( $key ) || false === strpos( $key, '/' ) ) {
+				continue;
+			}
+			list( $type, $slug ) = explode( '/', $key, 2 );
+			$which               = array( 'type' => $type, 'slug' => $slug, 'key' => $key, 'file' => '' );
+			$version             = woa_release_check_dir_version( $which, woa_release_check_dir( $which ) );
+			if ( ! preg_match( '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}\z/', $version ) || ( isset( $seen[ $key ] ) && $seen[ $key ] === $version ) ) {
+				continue;
+			}
+			if ( null === $all ) {
+				$all = get_option( 'woa_release_seals', array() );
+				$all = is_array( $all ) ? $all : array();
+			}
+			$stored = isset( $all[ $key ] ) && is_array( $all[ $key ] ) && isset( $all[ $key ]['version'] ) && $version === $all[ $key ]['version'];
+			if ( ! $stored && ! wp_next_scheduled( 'woa_release_check_seal', array( $key ) ) ) {
+				wp_schedule_single_event( time(), 'woa_release_check_seal', array( $key ) );
+			}
+			$seen[ $key ] = $version;
+		}
+		if ( $seen !== $was ) {
+			update_option( 'woa_release_seal_seen', $seen, true );
 		}
 	}
 
@@ -449,7 +498,7 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 		return array(
 			'seal_signed'    => 'Certified Release',
 			'seal_changed'   => 'Files differ from certified release',
-			'seal_none'      => 'Certification not verified yet',
+			'seal_none'      => 'Certificate not verified yet',
 			'seal_new_tab'   => '(opens certificate in new tab)',
 			'notice_file'    => '{file} on this site is different from the certified release.',
 			'notice_extra'   => "This site has a file that isn't in the certified release.",
@@ -648,6 +697,34 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 			echo woa_release_check_style() . '<script>(function (t, none) { function put() { var o = document.querySelector(".theme-overlay .theme-wrap"), h = o && o.querySelector(".theme-name"), name = h && h.firstChild ? h.firstChild.textContent.trim() : ""; if (!h || o.querySelector(".woa-seal")) { return; } t.forEach(function (x) { if (x.name === name) { (h.querySelector(".theme-version") || h).insertAdjacentHTML("beforeend", " " + x.html); } }); } put(); new MutationObserver(put).observe(document.body, { childList: true, subtree: true }); if (window.jQuery) { jQuery(document).on("wp-theme-update-success", function (e, r) { var s = document.querySelector(".theme-overlay .woa-seal"); t.forEach(function (x) { if (r && x.slug === r.slug) { x.html = none; } }); if (s) { s.parentNode.removeChild(s); } put(); }); } })(' . wp_json_encode( $themes, JSON_HEX_TAG | JSON_HEX_AMP ) . ', ' . wp_json_encode( woa_release_check_seal_html( array( 'state' => 'none' ) ), JSON_HEX_TAG | JSON_HEX_AMP ) . ');</script>';
 		} catch ( Throwable $e ) {
 			return;
+		}
+	}
+
+	/**
+	 * The installed copy's mark, for a page the package adds itself (a theme's docs page, a plugin's settings page),
+	 * placed right after its version: the same mark as on the Plugins and Themes screens, with the mark's style the first
+	 * time on a page. '' when the package didn't register this check, or this user can't update that kind of package.
+	 */
+	function woa_release_check_mark( $type, $slug ) {
+		try {
+			$type = (string) $type;
+			$slug = (string) $slug;
+			$key  = $type . '/' . $slug;
+			if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === $slug || ! isset( $GLOBALS['woa_release_check_pins'][ $key ] ) ) {
+				return '';
+			}
+			if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' ) ) {
+				return '';
+			}
+			$which = array( 'type' => $type, 'slug' => $slug, 'key' => $key, 'file' => '' );
+			$html  = woa_release_check_seal_html( woa_release_check_seal_state( $key, woa_release_check_dir_version( $which, woa_release_check_dir( $which ) ) ) );
+			if ( empty( $GLOBALS['woa_release_check_styled'] ) ) {
+				$GLOBALS['woa_release_check_styled'] = true;
+				$html                                = woa_release_check_style() . $html;
+			}
+			return $html;
+		} catch ( Throwable $e ) {
+			return '';
 		}
 	}
 }
