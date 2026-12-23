@@ -2,8 +2,9 @@
 /*
  * Checks each update of this theme or plugin against its signed release and sends the result with the next update
  * check. Once a day, and after each update, it also checks the installed copy and shows the result as a seal on the
- * Plugins and Themes screens, a mark right after the version that links to the release's certificate. Report mode: it
- * never stops or changes anything.
+ * Plugins and Themes screens, a mark right after the version that links to the release's certificate, with the steps
+ * to check that certificate by hand in a plugin's View details and on a theme's docs page. Report mode: it never stops
+ * or changes anything.
  */
 
 if ( ! function_exists( 'woa_release_check' ) ) {
@@ -26,6 +27,7 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 			add_action( 'after_plugin_row', 'woa_release_check_row_notice', 10, 2 );
 			add_action( 'admin_head-plugins.php', 'woa_release_check_plugins_head' );
 			add_action( 'admin_footer-themes.php', 'woa_release_check_themes_footer' );
+			add_filter( 'plugins_api_result', 'woa_release_check_plugins_api', 10, 3 );
 		}
 	}
 
@@ -491,8 +493,8 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 	}
 
 	/**
-	 * Every word the seal and its notice show, by key. One list: the same keys and words as the copy the release's
-	 * certificate pages use, so a rewording changes here by key.
+	 * Every word the seal, its notice and the steps to verify show, by key. One list: the same keys and words as the copy
+	 * the release's certificate pages use, so a rewording changes here by key.
 	 */
 	function woa_release_check_words() {
 		return array(
@@ -507,7 +509,18 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 			'notice_version' => "The main file's version on this site doesn't match the certified release.",
 			'notice_other'   => 'The files on this site are different from the certified release.',
 			'notice_after'   => 'Please re-install a certified version of the plugin.',
+			'verify_toggle'  => 'How to verify your release',
+			'verify_lead'    => "You can manually verify this release's certificate here {url}.",
+			'verify_check_1' => 'Confirm it loads from an https://certificate.wizardofads.tech address',
+			'verify_check_2' => 'Confirm it shows version {version}, the version installed on this site',
+			'verify_check_3' => 'Confirm the fingerprint matches {fingerprint}',
+			'verify_tab'     => 'Verify',
 		);
+	}
+
+	/** A release's public certificate page, by the SHA-256 of its signed file list. */
+	function woa_release_check_cert_url( $hash ) {
+		return 'https://certificate.wizardofads.tech/c/' . $hash;
 	}
 
 	/**
@@ -523,7 +536,7 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 		if ( 'none' === $state ) {
 			return '<span class="' . esc_attr( $class ) . '" tabindex="0" role="img" aria-label="' . esc_attr( $text ) . '">' . woa_release_check_rosette( $state ) . $tip . '</span>';
 		}
-		$url = 'https://certificate.wizardofads.tech/c/' . $seal['hash'];
+		$url = woa_release_check_cert_url( $seal['hash'] );
 		return '<a class="' . esc_attr( $class ) . '" href="' . esc_url( $url ) . '" target="_blank" rel="noopener noreferrer">' . woa_release_check_rosette( $state ) . '<span class="screen-reader-text">' . esc_html( $text . ' ' . $w['seal_new_tab'] ) . '</span>' . $tip . '</a>';
 	}
 
@@ -701,23 +714,36 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 	}
 
 	/**
+	 * A registered package's installed version and its seal, for a page that shows them, or null: not a type, not
+	 * registered, or this user can't update that kind of package.
+	 */
+	function woa_release_check_own( $type, $slug ) {
+		$type = (string) $type;
+		$slug = (string) $slug;
+		$key  = $type . '/' . $slug;
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === $slug || ! isset( $GLOBALS['woa_release_check_pins'][ $key ] ) ) {
+			return null;
+		}
+		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' ) ) {
+			return null;
+		}
+		$which   = array( 'type' => $type, 'slug' => $slug, 'key' => $key, 'file' => '' );
+		$version = woa_release_check_dir_version( $which, woa_release_check_dir( $which ) );
+		return array( 'version' => $version, 'seal' => woa_release_check_seal_state( $key, $version ) );
+	}
+
+	/**
 	 * The installed copy's mark, for a page the package adds itself (a theme's docs page, a plugin's settings page),
 	 * placed right after its version: the same mark as on the Plugins and Themes screens, with the mark's style the first
 	 * time on a page. '' when the package didn't register this check, or this user can't update that kind of package.
 	 */
 	function woa_release_check_mark( $type, $slug ) {
 		try {
-			$type = (string) $type;
-			$slug = (string) $slug;
-			$key  = $type . '/' . $slug;
-			if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === $slug || ! isset( $GLOBALS['woa_release_check_pins'][ $key ] ) ) {
+			$own = woa_release_check_own( $type, $slug );
+			if ( ! $own ) {
 				return '';
 			}
-			if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' ) ) {
-				return '';
-			}
-			$which = array( 'type' => $type, 'slug' => $slug, 'key' => $key, 'file' => '' );
-			$html  = woa_release_check_seal_html( woa_release_check_seal_state( $key, woa_release_check_dir_version( $which, woa_release_check_dir( $which ) ) ) );
+			$html = woa_release_check_seal_html( $own['seal'] );
 			if ( empty( $GLOBALS['woa_release_check_styled'] ) ) {
 				$GLOBALS['woa_release_check_styled'] = true;
 				$html                                = woa_release_check_style() . $html;
@@ -726,6 +752,121 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 		} catch ( Throwable $e ) {
 			return '';
 		}
+	}
+
+	/* ------------------------------------------------------------ how to verify, on the site */
+
+	/**
+	 * The steps to check the installed copy's certificate by hand, as HTML: the certificate's address as a link, then
+	 * three checks (where it loads from, the version, the fingerprint: the first and last 8 characters of the hash the
+	 * site checked). '' when there is no certificate to check (not checked yet), the package didn't register this check,
+	 * or this user can't update it; a changed copy gets them too, since its certificate exists. Only tags and attributes
+	 * WordPress keeps in a plugin's View details, which runs every section through wp_kses (rel goes there): the long
+	 * address wraps by WordPress's own word-wrap-break-word class, since no style survives there.
+	 */
+	function woa_release_check_verify( $type, $slug ) {
+		try {
+			$own = woa_release_check_own( $type, $slug );
+			if ( ! $own || ! in_array( $own['seal']['state'], array( 'signed', 'changed' ), true ) ) {
+				return '';
+			}
+			$w     = woa_release_check_words();
+			$hash  = $own['seal']['hash'];
+			$url   = woa_release_check_cert_url( $hash );
+			$link  = '<a href="' . esc_url( $url ) . '" target="_blank" rel="noopener noreferrer"><span class="word-wrap-break-word">' . esc_html( $url ) . '</span><span class="screen-reader-text"> ' . esc_html( $w['seal_new_tab'] ) . '</span></a>';
+			$print = substr( $hash, 0, 8 ) . "\u{2026}" . substr( $hash, -8 );
+			return '<p>' . str_replace( '{url}', $link, esc_html( $w['verify_lead'] ) ) . '</p><ol>'
+				. '<li>' . esc_html( $w['verify_check_1'] ) . '</li>'
+				. '<li>' . str_replace( '{version}', esc_html( $own['version'] ), esc_html( $w['verify_check_2'] ) ) . '</li>'
+				. '<li>' . str_replace( '{fingerprint}', esc_html( $print ), esc_html( $w['verify_check_3'] ) ) . '</li></ol>';
+		} catch ( Throwable $e ) {
+			return '';
+		}
+	}
+
+	/** The end of the ids a package's steps and their button carry on its own page: letters, digits, - and _ only. */
+	function woa_release_check_verify_id( $type, $slug ) {
+		return preg_replace( '/[^A-Za-z0-9_-]/', '-', (string) $type . '-' . (string) $slug );
+	}
+
+	/**
+	 * The steps' style on a package's own page: the button is WordPress's link-style button, 8px after the seal; the
+	 * steps sit under the version line in its grey, a size smaller.
+	 */
+	function woa_release_check_verify_style() {
+		return '<style>.wp-core-ui .button-link.woa-verify-toggle{margin-inline-start:8px;font:inherit;vertical-align:baseline}'
+			. '.woa-verify-toggle[hidden],.woa-verify[hidden]{display:none}'
+			. '.woa-verify{margin:12px 0 0;font-size:13px;line-height:1.5;color:#646970}.woa-verify p{margin:0;font-size:inherit;line-height:inherit}'
+			. '.woa-verify ol{margin:4px 0 0 20px;padding:0}.woa-verify li{margin:2px 0 0}.woa-verify a,.woa-verify .word-wrap-break-word{overflow-wrap:anywhere}</style>';
+	}
+
+	/** The style, the first time the button or the steps go on a page. */
+	function woa_release_check_verify_styled() {
+		if ( ! empty( $GLOBALS['woa_release_check_verify_styled'] ) ) {
+			return '';
+		}
+		$GLOBALS['woa_release_check_verify_styled'] = true;
+		return woa_release_check_verify_style();
+	}
+
+	/**
+	 * A package's own page (a theme's docs page): the button that opens the steps, for right after the seal. It ships
+	 * hidden and the steps' script shows it, so a page without scripts shows the steps and no button that does nothing.
+	 * '' whenever woa_release_check_verify() is.
+	 */
+	function woa_release_check_verify_button( $type, $slug ) {
+		try {
+			if ( '' === woa_release_check_verify( $type, $slug ) ) {
+				return '';
+			}
+			$id = woa_release_check_verify_id( $type, $slug );
+			$w  = woa_release_check_words();
+			return woa_release_check_verify_styled() . '<button type="button" class="button-link woa-verify-toggle" id="woa-verify-btn-' . esc_attr( $id ) . '" aria-controls="woa-verify-' . esc_attr( $id ) . '" aria-expanded="true" hidden>' . esc_html( $w['verify_toggle'] ) . '</button>';
+		} catch ( Throwable $e ) {
+			return '';
+		}
+	}
+
+	/**
+	 * A package's own page: the steps, for under the version line, then a small script that shows the button and closes
+	 * the steps until it is pressed. '' whenever woa_release_check_verify() is.
+	 */
+	function woa_release_check_verify_panel( $type, $slug ) {
+		try {
+			$steps = woa_release_check_verify( $type, $slug );
+			if ( '' === $steps ) {
+				return '';
+			}
+			$id   = woa_release_check_verify_id( $type, $slug );
+			$b    = wp_json_encode( 'woa-verify-btn-' . $id, JSON_HEX_TAG | JSON_HEX_AMP );
+			$p    = wp_json_encode( 'woa-verify-' . $id, JSON_HEX_TAG | JSON_HEX_AMP );
+			$open = '(function (b, p) { if (!b || !p) { return; } b.hidden = false; b.setAttribute("aria-expanded", "false"); p.hidden = true; b.addEventListener("click", function () { var o = b.getAttribute("aria-expanded") !== "true"; b.setAttribute("aria-expanded", o ? "true" : "false"); p.hidden = !o; }); })';
+			return woa_release_check_verify_styled() . '<div class="woa-verify" id="woa-verify-' . esc_attr( $id ) . '">' . $steps . '</div><script>' . $open . '(document.getElementById(' . $b . '), document.getElementById(' . $p . '));</script>';
+		} catch ( Throwable $e ) {
+			return '';
+		}
+	}
+
+	/**
+	 * Plugins: the steps as a Verify tab in WordPress's details window (View details) of a registered plugin with a
+	 * certificate, after the sections the update server sends. WordPress titles a tab from its key: 'verify' reads
+	 * "Verify" (verify_tab).
+	 */
+	function woa_release_check_plugins_api( $res, $action = '', $args = null ) {
+		try {
+			if ( 'plugin_information' !== $action || ! is_object( $res ) || is_wp_error( $res ) || ! is_object( $args ) || ! isset( $args->slug ) || ! is_string( $args->slug ) ) {
+				return $res;
+			}
+			$steps = woa_release_check_verify( 'plugin', $args->slug );
+			if ( '' !== $steps ) {
+				$sections           = isset( $res->sections ) ? (array) $res->sections : array();
+				$sections['verify'] = $steps;
+				$res->sections      = $sections;
+			}
+		} catch ( Throwable $e ) {
+			return $res;
+		}
+		return $res;
 	}
 }
 
