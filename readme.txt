@@ -53,6 +53,8 @@ The default fallback flag is filterable too via `pride_flags_default_slug`.
 
 Flag artwork is bundled with the plugin (ported from the Violet Index identity-flag library).
 
+Releases are biometrically signed by Carmyn Wilson. To verify this release's certificate, open https://certificate.wizardofads.tech and drop this release's folder on the page.
+
 == Changelog ==
 
 = 1.1.5 - 2026-12-23 =

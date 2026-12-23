@@ -1,10 +1,11 @@
 <?php
 /*
  * Checks each update of this theme or plugin against its signed release and sends the result with the next update
- * check. Once a day, and after each update, it also checks the installed copy and shows the result as a seal on the
- * Plugins and Themes screens, a mark right after the version that links to the release's certificate, with the steps
- * to check that certificate by hand in a plugin's View details and on a theme's docs page. Report mode: it never stops
- * or changes anything.
+ * check. Once a day, after each update, and on each load of a screen that shows the seal until one is confirmed, it
+ * also checks the installed copy (in WordPress's cron request) and shows the result as a seal on the Plugins and
+ * Themes screens, a mark right after the version that links to the release's certificate, with the steps to check
+ * that certificate by hand in a plugin's View details and on a theme's docs page. Report mode: it never stops or
+ * changes anything.
  */
 
 if ( ! function_exists( 'woa_release_check' ) ) {
@@ -294,6 +295,9 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 			if ( $cron || $page ) {
 				woa_release_check_seal_soon();
 			}
+			if ( $page ) {
+				woa_release_check_seal_retry();
+			}
 		} catch ( Throwable $e ) {
 			return;
 		}
@@ -334,6 +338,95 @@ if ( ! function_exists( 'woa_release_check' ) ) {
 		if ( $seen !== $was ) {
 			update_option( 'woa_release_seal_seen', $seen, true );
 		}
+	}
+
+	/**
+	 * Until a seal is confirmed (Carmyn, 2026-12-23: "Can we check for certs whenever the plugins page is reloaded until
+	 * one is confirmed?"): each load of a screen that shows the seal, by someone who can see it there, queues a check of
+	 * each package on that screen whose installed version has no confirmed seal yet, meaning anything but Certified
+	 * Release or files differ (no signature yet, refused, skipped, a failed fetch). At most once a minute per package
+	 * (woa_release_seal_retry, small and autoloaded). Once it's confirmed this stops and the daily check carries on.
+	 * Queued at init like the first check, so the same request's cron spawn runs it; never run on the page.
+	 */
+	function woa_release_check_seal_retry() {
+		$keys = woa_release_check_screen_keys();
+		if ( ! $keys ) {
+			return;
+		}
+		$now   = time();
+		$retry = get_option( 'woa_release_seal_retry', array() );
+		$retry = is_array( $retry ) ? $retry : array();
+		$was   = $retry;
+		foreach ( $keys as $key ) {
+			list( $type, $slug ) = explode( '/', $key, 2 );
+			$which               = array( 'type' => $type, 'slug' => $slug, 'key' => $key, 'file' => '' );
+			$version             = woa_release_check_dir_version( $which, woa_release_check_dir( $which ) );
+			if ( ! preg_match( '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}\z/', $version ) ) {
+				continue;
+			}
+			$state = woa_release_check_seal_state( $key, $version );
+			if ( 'none' !== $state['state'] ) {
+				unset( $retry[ $key ] );
+				continue;
+			}
+			$last = isset( $retry[ $key ] ) && is_int( $retry[ $key ] ) ? $retry[ $key ] : 0;
+			if ( $last <= $now && $now - $last < 60 ) {
+				continue;
+			}
+			if ( ! wp_next_scheduled( 'woa_release_check_seal', array( $key ) ) ) {
+				wp_schedule_single_event( $now, 'woa_release_check_seal', array( $key ) );
+			}
+			$retry[ $key ] = $now;
+		}
+		if ( $retry !== $was ) {
+			update_option( 'woa_release_seal_retry', $retry, true );
+		}
+	}
+
+	/**
+	 * The registered packages whose seal this wp-admin page shows, when the user can see it there: each plugin on the
+	 * Plugins screen, each theme on the Themes screen, and a theme on its own docs page (theme-docs.php adds that as
+	 * themes.php?page=<the theme's Name, sanitized>-docs). Nothing for any other page.
+	 */
+	function woa_release_check_screen_keys() {
+		$now  = isset( $GLOBALS['pagenow'] ) && is_string( $GLOBALS['pagenow'] ) ? $GLOBALS['pagenow'] : '';
+		$sub  = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? $_GET['page'] : null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only which page this is.
+		$keys = isset( $GLOBALS['woa_release_check_pins'] ) && is_array( $GLOBALS['woa_release_check_pins'] ) ? array_keys( $GLOBALS['woa_release_check_pins'] ) : array();
+		$out  = array();
+		if ( 'plugins.php' !== $now && 'themes.php' !== $now ) {
+			return $out;
+		}
+		foreach ( $keys as $key ) {
+			if ( ! is_string( $key ) || ! preg_match( '#^(plugin|theme)/(.+)\z#', $key, $m ) ) {
+				continue;
+			}
+			if ( 'plugins.php' === $now ) {
+				if ( 'plugin' === $m[1] && null === $sub ) {
+					$out[] = $key;
+				}
+				continue;
+			}
+			if ( 'theme' !== $m[1] ) {
+				continue;
+			}
+			if ( null === $sub ) {
+				$out[] = $key;
+				continue;
+			}
+			$name = function_exists( 'sanitize_title' ) ? sanitize_title( (string) wp_get_theme( $m[2] )->get( 'Name' ) ) : '';
+			if ( '' !== $name && $sub === $name . '-docs' ) {
+				$out[] = $key;
+			}
+		}
+		if ( ! $out ) {
+			return $out;
+		}
+		if ( 'plugins.php' === $now ) {
+			$can = current_user_can( 'activate_plugins' ) && current_user_can( 'update_plugins' );
+		} else {
+			$can = current_user_can( 'update_themes' ) && ( current_user_can( 'edit_theme_options' ) || ( null === $sub && current_user_can( 'switch_themes' ) ) );
+		}
+		return $can ? $out : array();
 	}
 
 	function woa_release_check_seal_all() {
